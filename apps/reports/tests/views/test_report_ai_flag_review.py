@@ -316,7 +316,12 @@ class TestReportAiFlagReview:
         )
         assert response.status_code == 200
 
-        history = api_client.get(f"/reports/history/{report.report_number}/")
+        # Ask for chronological order: the review is written immediately
+        # before the status change it accompanies, so its tie-break position
+        # is meaningful in ascending order.
+        history = api_client.get(
+            f"/reports/history/{report.report_number}/?ordering=asc"
+        )
         assert history.status_code == 200
         entries = history.json()["status_timeline"]
         actions = [entry["action"] for entry in entries]

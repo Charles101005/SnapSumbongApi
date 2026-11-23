@@ -383,7 +383,10 @@ class GetReportHistoryDetailResponseSerializer(serializers.Serializer):
     def get_status_timeline(self, value) -> list[dict[str, Any]]:
         # Order by timestamp, then by log id: the AI review and the status
         # change it accompanies are written back-to-back, so the id breaks the
-        # tie in insertion order (AI review first).
+        # tie in insertion order (AI review first). The client-facing default
+        # is newest-first ("desc"); callers can request chronological order
+        # with ?ordering=asc.
+        ordering = self.context.get("ordering", "desc")
         audit_logs = sorted(
             (
                 audit_log
@@ -398,6 +401,7 @@ class GetReportHistoryDetailResponseSerializer(serializers.Serializer):
                 )
             ),
             key=lambda audit_log: (audit_log.created_at, audit_log.audit_log_id),
+            reverse=ordering == "desc",
         )
         status_timeline = []
 

@@ -104,10 +104,17 @@ class GetReportListRequestSerializer(serializers.Serializer):
         return attrs
 
 
+class GetReportHistoryRequestSerializer(serializers.Serializer):
+    # Activity history defaults to newest-first; the client can flip the
+    # ordering without changing any other query parameter.
+    ordering = serializers.ChoiceField(
+        choices=["asc", "desc"],
+        required=False,
+        default="desc",
+    )
+
+
 class ResolutionImageItemSerializer(serializers.Serializer):
-    # DO 47 s.2024 Appendix A-8: photolog entries carry a phase — DURING
-    # (works in progress) or AFTER (completed rectification). BEFORE photos
-    # come from the citizen's original submission and cannot be sent here.
     image_url = serializers.URLField(max_length=500)
     photo_type = serializers.ChoiceField(choices=["DURING", "AFTER"])
 

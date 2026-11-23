@@ -89,7 +89,9 @@ class TestReportHistoryDetailView:
         report, officer, reporter = self._seed_history(report_officer_role)
 
         api_client.force_authenticate(user=officer)
-        response = api_client.get(f"/reports/history/{report.report_number}/")
+        response = api_client.get(
+            f"/reports/history/{report.report_number}/?ordering=asc"
+        )
 
         assert response.status_code == 200
         data = response.json()
@@ -138,6 +140,54 @@ class TestReportHistoryDetailView:
         assert entries[3]["performed_by"] == {"name": "System", "role": None}
         assert entries[3]["status"] == "In Progress"
         assert entries[3]["activity_label"] == "Forwarded to field personnel"
+
+    def test_history_defaults_to_newest_first(
+        self, api_client, report_officer_role
+    ):
+        report, officer, _ = self._seed_history(report_officer_role)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.get(f"/reports/history/{report.report_number}/")
+
+        assert response.status_code == 200
+        entries = response.json()["status_timeline"]
+        assert [entry["action"] for entry in entries] == [
+            "Status changed",
+            "Report transferred",
+            "Status changed",
+            "Created",
+        ]
+
+    def test_history_can_be_sorted_oldest_first(
+        self, api_client, report_officer_role
+    ):
+        report, officer, _ = self._seed_history(report_officer_role)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.get(
+            f"/reports/history/{report.report_number}/?ordering=asc"
+        )
+
+        assert response.status_code == 200
+        entries = response.json()["status_timeline"]
+        assert [entry["action"] for entry in entries] == [
+            "Created",
+            "Status changed",
+            "Report transferred",
+            "Status changed",
+        ]
+
+    def test_history_rejects_unknown_ordering(
+        self, api_client, report_officer_role
+    ):
+        report, officer, _ = self._seed_history(report_officer_role)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.get(
+            f"/reports/history/{report.report_number}/?ordering=sideways"
+        )
+
+        assert response.status_code == 400
 
     def test_role_without_history_permission_is_denied(
         self, api_client, citizen_role

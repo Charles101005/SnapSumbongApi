@@ -14,6 +14,7 @@ from apps.reports.serializers.request.report_serializer import (
     ReportImageSignatureRequestSerializer,
     CreateReportRequestSerializer,
     GetReportListRequestSerializer,
+    GetReportHistoryRequestSerializer,
     UpdateReportRequestSerializer,
     TransferReportRequestSerializer,
     ReopenReportRequestSerializer
@@ -195,6 +196,9 @@ class ReportDetailView(APIView):
     AllPermissions.REPORTS.READ_ALL,
 )
 def report_history_detail_view(request: Request, report_number: str) -> Response:
+    serializer = GetReportHistoryRequestSerializer(data=request.query_params)
+    serializer.is_valid(raise_exception=True)
+
     result = ReportService.get_authorized_reports(
         user=request.user,
         report_number=report_number
@@ -202,5 +206,6 @@ def report_history_detail_view(request: Request, report_number: str) -> Response
 
     return DomainResultResponse(result).respond(
         serializer_class=GetReportHistoryDetailResponseSerializer,
+        serializer_context={"ordering": serializer.validated_data["ordering"]},
         success_status_code=status.HTTP_200_OK,
     )
