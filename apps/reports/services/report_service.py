@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import QuerySet, Q
+from django.db.models import QuerySet, Q, F
 from django.conf import settings
 
 from apps.accounts.models import Users, CitizenWarnings
@@ -464,7 +464,56 @@ class ReportService:
                     Q(address__icontains=term)
                 )
 
-        return DomainResult.success(queryset.order_by("-created_at"))
+        queryset = ReportService._apply_ordering(queryset, query_filters.get("ordering"))
+
+        return DomainResult.success(queryset)
+
+    # Columns that can legitimately hold NULL, so their sort keeps empty values
+    # at the bottom regardless of direction (a report with no SLA deadline or
+    # severity should never jump to the top of a table).
+    _NULLABLE_ORDERING_FIELDS = {"due_at", "severity"}
+
+    @staticmethod
+    def _apply_ordering(queryset: QuerySet, ordering: str | None) -> QuerySet:
+        """Apply a validated ordering token, with a stable tie-breaker.
+
+        ``ordering`` is an ORM field path from the request serializer's
+        allow-list, optionally prefixed with "-" for descending. Any value that
+        is not a plain field path is ignored and the default (newest first) is
+        used, so a stray token can never reach ``order_by`` as a lookup.
+        """
+        ordering = (ordering or "").strip()
+        descending = ordering.startswith("-")
+        field = ordering[1:] if descending else ordering
+
+        # Allow-list mirrors the serializer choices; reject lookups/expressions.
+        allowed_fields = {
+            "report_number",
+            "category__hazard_name",
+            "address",
+            "created_at",
+            "due_at",
+            "status",
+            "severity",
+            "is_ai_flagged",
+        }
+        if field not in allowed_fields:
+            field = "created_at"
+            descending = True
+
+        expression = F(field)
+        if field in ReportService._NULLABLE_ORDERING_FIELDS:
+            expression = (
+                expression.desc(nulls_last=True)
+                if descending
+                else expression.asc(nulls_last=True)
+            )
+        else:
+            expression = expression.desc() if descending else expression.asc()
+
+        # Secondary keys keep pagination deterministic when many rows share the
+        # chosen sort value (e.g. the same status or severity).
+        return queryset.order_by(expression, F("created_at").desc(), F("report_number").asc())
 
     @staticmethod
     def get_authorized_reports(

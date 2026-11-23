@@ -73,6 +73,26 @@ class CreateReportRequestSerializer(serializers.Serializer):
         return value
 
 
+REPORT_LIST_ORDERING_CHOICES = [
+    "report_number",
+    "-report_number",
+    "category__hazard_name",
+    "-category__hazard_name",
+    "address",
+    "-address",
+    "created_at",
+    "-created_at",
+    "due_at",
+    "-due_at",
+    "status",
+    "-status",
+    "severity",
+    "-severity",
+    "is_ai_flagged",
+    "-is_ai_flagged",
+]
+
+
 class GetReportListRequestSerializer(serializers.Serializer):
     #base
     q = serializers.CharField(required=False)
@@ -88,6 +108,11 @@ class GetReportListRequestSerializer(serializers.Serializer):
     severity = serializers.CharField(required=False, min_length=2, max_length=2)
     from_date = serializers.DateField(required=False)
     to_date = serializers.DateField(required=False)
+    ordering = serializers.ChoiceField(
+        choices=REPORT_LIST_ORDERING_CHOICES,
+        required=False,
+        default="-created_at",
+    )
 
     def validate(self, attrs):
         user = self.context.get("user")
@@ -100,6 +125,7 @@ class GetReportListRequestSerializer(serializers.Serializer):
             attrs.pop("severity", None)
             attrs.pop("from_date", None)
             attrs.pop("to_date", None)
+            attrs.pop("ordering", None)
 
         return attrs
 
