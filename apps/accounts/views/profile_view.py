@@ -12,14 +12,16 @@ from shared.ratelimit import rate_limit, StrictRateLimit, StandardRateLimit
 from apps.accounts.serializers.response.profile_serializer import (
     GetProfileResponseSerializer,
     GetProfileImageSignatureResponseSerializer,
-    VerifyEmailChangeResponseSerializer
+    VerifyEmailChangeResponseSerializer,
+    UpdateReportAvailabilityResponseSerializer,
 )
 from apps.accounts.serializers.request.profile_serializer import (
     ChangePasswordRequestSerializer,
     UpdateProfileRequestSerializer,
     RequestEmailChangeRequestSerializer,
     VerifyEmailChangeRequestSerializer,
-    ResendEmailChangeRequestSerializer
+    ResendEmailChangeRequestSerializer,
+    UpdateReportAvailabilityRequestSerializer,
 )
 from apps.accounts.serializers.response.verification_serializer import (
     VerificationSessionCreationResponseSerializer
@@ -88,6 +90,26 @@ def deactivate_account_view(request: Request) -> Response:
     result = UserService.deactivate_account(request.user)
 
     return DomainResultResponse(result).respond(
+        success_status_code=status.HTTP_200_OK,
+    )
+
+
+@api_view(['PATCH'])
+@rate_limit(StandardRateLimit)
+@require_perm(AllPermissions.REPORTS.UPDATE_ASSIGNED)
+def update_report_availability_view(request: Request) -> Response:
+    # Self-service presence switch for report handlers. Offline handlers stop
+    # receiving automatic assignments and transfers without losing their queue.
+    serializer = UpdateReportAvailabilityRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    result = UserService.set_report_availability(
+        user=request.user,
+        is_available=serializer.validated_data['is_available'],
+    )
+
+    return DomainResultResponse(result).respond(
+        serializer_class=UpdateReportAvailabilityResponseSerializer,
         success_status_code=status.HTTP_200_OK,
     )
 

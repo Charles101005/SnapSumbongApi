@@ -10,6 +10,7 @@ class CurrentUserResponseSerializer(serializers.Serializer):
     middle_name = serializers.CharField(max_length=50, default=None)
     role = serializers.SerializerMethodField()
     is_staff = serializers.BooleanField()
+    is_available = serializers.BooleanField()
     permissions = serializers.SerializerMethodField()
 
     def get_role(self, obj: Users) -> str:

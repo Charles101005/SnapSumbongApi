@@ -21,6 +21,7 @@ class UserListResponseSerializer(serializers.Serializer):
     email = serializers.EmailField()
     role = serializers.CharField(source='role.role_name')
     is_active = serializers.BooleanField()
+    is_available = serializers.BooleanField()
     last_active = serializers.DateTimeField()
     warning_count = serializers.IntegerField(default=0, required=False)
 

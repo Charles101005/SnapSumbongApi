@@ -25,6 +25,7 @@ class LoginRequestSerializer(TokenObtainPairSerializer):
             'middle_name': user.middle_name,
             'role': user.role.role_name,
             'is_staff': user.is_staff,
+            'is_available': user.is_available,
             'permissions': user_perms,
         }
 

@@ -2,6 +2,7 @@ import string
 import secrets
 import hmac
 import hashlib
+import logging
 from typing import Any, ClassVar
 from datetime import date
 
@@ -28,6 +29,9 @@ from shared.results import DomainResult
 from .auth_service import AuthService
 from external.storage import StorageService, UploadIntent
 from external.email import EmailService
+
+
+logger = logging.getLogger(__name__)
 
 
 class UserService:
@@ -173,10 +177,13 @@ class UserService:
 
     @staticmethod
     def get_next_staff_for_assignment() -> Users|None:
-        # Round-robin based on assigned_at
+        # Round-robin based on assigned_at. Handlers who switched themselves
+        # offline are deliberately skipped: a report waits in the New queue
+        # instead of landing on someone who is away.
         return Users.objects.filter(
             is_staff=True,
             is_active=True,
+            is_available=True,
             role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
         ).distinct().order_by(
             F('assigned_at').asc(nulls_first=True),
@@ -186,11 +193,12 @@ class UserService:
 
     @staticmethod
     def list_assignment_handlers(query_filters: dict[str, Any]|None=None) -> DomainResult[Users]:
-        # Eligible transfer targets match the auto-assignment pool: active
-        # staff whose role can update assigned reports.
+        # Eligible transfer targets match the auto-assignment pool: active,
+        # online staff whose role can update assigned reports.
         queryset = Users.objects.filter(
             is_staff=True,
             is_active=True,
+            is_available=True,
             role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
         ).select_related(
             "role"
@@ -210,6 +218,31 @@ class UserService:
                 )
 
         return DomainResult.success(queryset.order_by("last_name", "first_name"))
+
+    @staticmethod
+    def set_report_availability(*, user: Users, is_available: bool) -> DomainResult[Users]:
+        # Self-service presence switch. It only changes future assignments;
+        # the handler keeps every report already in their queue.
+        became_available = is_available and not user.is_available
+
+        if user.is_available != is_available:
+            user.is_available = is_available
+            user.save(update_fields=["is_available", "updated_at"])
+
+        if became_available:
+            # Coming back online should pick up reports that queued while
+            # everyone was offline. Imported here to avoid an accounts ->
+            # reports module-level dependency (reports already imports us).
+            from apps.reports.services.report_service import ReportService
+            try:
+                ReportService.process_waiting_reports()
+            except Exception:
+                logger.exception(
+                    "Failed to assign waiting reports after user %s came online",
+                    user.user_id,
+                )
+
+        return DomainResult.success(user)
 
     @staticmethod
     @transaction.atomic

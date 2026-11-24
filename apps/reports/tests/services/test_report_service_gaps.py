@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 from django.conf import settings
 
+from apps.accounts.services import UserService
 from apps.accounts.tests.factories import UserFactory
 from apps.audits.models import AuditLogs
 from apps.reports.exceptions.report_exception import InvalidImageCountException
@@ -107,6 +108,37 @@ class TestUnassignedReportProcessing:
         assert not AuditLogs.objects.filter(
             action=AuditLogs.ActionType.STATUS_CHANGE
         ).exists()
+
+    def test_sweep_skips_offline_staff(self, report_officer_role):
+        offline_officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        citizen = UserFactory()
+        pending = HazardReportFactory(
+            status=HazardReports.Status.NEW, assigned_to=None
+        )
+
+        report = self._create_report(citizen)
+
+        pending.refresh_from_db()
+        assert pending.assigned_to_id is None
+        assert report.assigned_to is None
+        assert offline_officer.assigned_at is None
+
+    def test_coming_online_assigns_the_waiting_backlog(self, report_officer_role):
+        officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        pending = HazardReportFactory(
+            status=HazardReports.Status.NEW, assigned_to=None
+        )
+
+        result = UserService.set_report_availability(user=officer, is_available=True)
+
+        assert result.is_success
+        pending.refresh_from_db()
+        assert pending.assigned_to_id == officer.user_id
+        assert pending.status == HazardReports.Status.ASSIGNED
 
 
 @pytest.mark.django_db

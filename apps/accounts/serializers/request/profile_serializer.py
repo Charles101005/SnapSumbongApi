@@ -147,3 +147,7 @@ class VerifyEmailChangeRequestSerializer(serializers.Serializer):
 
 class ResendEmailChangeRequestSerializer(serializers.Serializer):
     email = serializers.EmailField()
+
+
+class UpdateReportAvailabilityRequestSerializer(serializers.Serializer):
+    is_available = serializers.BooleanField()

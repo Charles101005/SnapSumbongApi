@@ -15,7 +15,8 @@ from .views.profile_view import (
     profile_image_signature_view,
     request_email_change_view,
     verify_email_change_view,
-    resend_email_change_view
+    resend_email_change_view,
+    update_report_availability_view,
 )
 from .views.citizen_view import CitizenListView, CitizenDetailView
 from .views.employee_view import EmployeeListView, EmployeeDetailView, EmployeeHandlersListView
@@ -48,6 +49,7 @@ urlpatterns = [
     path("profile/", ProfileView.as_view(), name="profile"),
     path("profile/change-password/", change_password, name="change_password"),
     path("profile/deactivate/", deactivate_account_view, name="deactivate_account"),
+    path("profile/availability/", update_report_availability_view, name="report_availability"),
     path("profile/image-signature/", profile_image_signature_view, name="profile_image_signature"),
     path("profile/email-change/request/", request_email_change_view, name="email_change_request"),
     path("profile/email-change/verify/", verify_email_change_view, name="email_change_verify"),

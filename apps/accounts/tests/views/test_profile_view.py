@@ -9,6 +9,7 @@ from external.storage import StorageService, UploadIntent
 PROFILE_URL = '/accounts/profile/'
 CHANGE_PASSWORD_URL = '/accounts/profile/change-password/'
 DEACTIVATE_URL = '/accounts/profile/deactivate/'
+AVAILABILITY_URL = '/accounts/profile/availability/'
 IMAGE_SIGNATURE_URL = '/accounts/profile/image-signature/'
 
 
@@ -405,6 +406,57 @@ class TestDeactivateAccountView:
         response = api_client.post(DEACTIVATE_URL)
 
         assert response.status_code == 403
+
+
+@pytest.mark.django_db
+class TestReportAvailabilityView:
+    def test_officer_can_go_offline(self, api_client, report_officer_role):
+        officer = UserFactory(role=report_officer_role, is_staff=True)
+        api_client.force_authenticate(user=officer)
+
+        response = api_client.patch(
+            AVAILABILITY_URL, {'is_available': False}, format='json'
+        )
+
+        assert response.status_code == 200
+        assert response.json()['is_available'] is False
+        officer.refresh_from_db()
+        assert officer.is_available is False
+
+    def test_officer_can_go_back_online(self, api_client, report_officer_role):
+        officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        api_client.force_authenticate(user=officer)
+
+        response = api_client.patch(
+            AVAILABILITY_URL, {'is_available': True}, format='json'
+        )
+
+        assert response.status_code == 200
+        assert response.json()['is_available'] is True
+        officer.refresh_from_db()
+        assert officer.is_available is True
+
+    def test_citizen_cannot_toggle_availability(self, api_client, citizen_role):
+        citizen = UserFactory(role=citizen_role)
+        api_client.force_authenticate(user=citizen)
+
+        response = api_client.patch(
+            AVAILABILITY_URL, {'is_available': False}, format='json'
+        )
+
+        assert response.status_code == 403
+        citizen.refresh_from_db()
+        assert citizen.is_available is True
+
+    def test_requires_the_flag_in_the_payload(self, api_client, report_officer_role):
+        officer = UserFactory(role=report_officer_role, is_staff=True)
+        api_client.force_authenticate(user=officer)
+
+        response = api_client.patch(AVAILABILITY_URL, {}, format='json')
+
+        assert response.status_code == 400
 
 
 @pytest.mark.django_db

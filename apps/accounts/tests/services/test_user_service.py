@@ -208,6 +208,19 @@ class TestGetNextStaffForAssignment:
 
         assert UserService.get_next_staff_for_assignment() is None
 
+    def test_ignores_offline_staff(self, report_officer_role):
+        UserFactory(role=report_officer_role, is_staff=True, is_available=False)
+        online = UserFactory(role=report_officer_role, is_staff=True)
+
+        result = UserService.get_next_staff_for_assignment()
+
+        assert result == online
+
+    def test_returns_none_when_every_eligible_staff_is_offline(self, report_officer_role):
+        UserFactory(role=report_officer_role, is_staff=True, is_available=False)
+
+        assert UserService.get_next_staff_for_assignment() is None
+
     def test_returns_eligible_staff(self, report_officer_role):
         staff = UserFactory(role=report_officer_role, is_staff=True)
 
@@ -264,6 +277,28 @@ class TestGetNextStaffForAssignment:
         result = UserService.get_next_staff_for_assignment()
 
         assert result == older
+
+
+@pytest.mark.django_db
+class TestSetReportAvailability:
+    def test_going_offline_updates_only_the_presence_flag(self, report_officer_role):
+        user = UserFactory(role=report_officer_role, is_staff=True)
+
+        result = UserService.set_report_availability(user=user, is_available=False)
+
+        assert result.is_success
+        user.refresh_from_db()
+        assert user.is_available is False
+        assert user.is_active is True
+
+    def test_going_back_online_updates_the_presence_flag(self, report_officer_role):
+        user = UserFactory(role=report_officer_role, is_staff=True, is_available=False)
+
+        result = UserService.set_report_availability(user=user, is_available=True)
+
+        assert result.is_success
+        user.refresh_from_db()
+        assert user.is_available is True
 
 
 @pytest.mark.django_db

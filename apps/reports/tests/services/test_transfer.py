@@ -190,6 +190,31 @@ class TestTransferReport:
         assert result.is_success is False
         assert result.error is InvalidTransferTargetError
 
+    def test_cannot_transfer_to_offline_staff(
+        self, supervisor_role, report_officer_role, citizen_role
+    ):
+        supervisor = UserFactory(role=supervisor_role, is_staff=True)
+        current_officer = UserFactory(role=report_officer_role, is_staff=True)
+        offline_officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        report = HazardReportFactory(
+            status=HazardReports.Status.ASSIGNED,
+            assigned_to=current_officer,
+            reported_by=UserFactory(role=citizen_role),
+        )
+
+        result = ReportService.transfer_report(
+            user=supervisor,
+            report_number=report.report_number,
+            assigned_to_user_number=offline_officer.user_number,
+        )
+
+        assert result.is_success is False
+        assert result.error is InvalidTransferTargetError
+        report.refresh_from_db()
+        assert report.assigned_to_id == current_officer.user_id
+
     def test_transfer_to_current_officer_is_rejected(
         self, supervisor_role, report_officer_role, citizen_role
     ):

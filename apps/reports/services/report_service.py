@@ -128,6 +128,12 @@ class ReportService:
         )
 
     @staticmethod
+    def process_waiting_reports() -> None:
+        # Called when a handler returns online so the NEW backlog starts moving
+        # immediately instead of waiting for the next citizen submission.
+        ReportService._process_unassigned_reports()
+
+    @staticmethod
     @transaction.atomic
     def _process_unassigned_reports() -> None:
         unassigned_active_reports: list = list(
@@ -905,12 +911,14 @@ class ReportService:
         if HazardReports.Status(report.status).phase >= 4:
             return DomainResult.error(ReportNotTransferableError)
 
-        # Eligible targets mirror the auto-assignment pool: active staff
-        # whose role can update assigned reports.
+        # Eligible targets mirror the auto-assignment pool: active, online
+        # staff whose role can update assigned reports. Offline handlers are
+        # skipped here too, so going offline is a full pause on new work.
         target_staff = Users.objects.filter(
             user_number__iexact=assigned_to_user_number.strip(),
             is_staff=True,
             is_active=True,
+            is_available=True,
             role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
         ).distinct().first()
 

@@ -54,6 +54,21 @@ class TestEmployeeHandlersListView:
         user_numbers = [row["user_number"] for row in response.data["results"]]
         assert user_numbers == [matching.user_number]
 
+    def test_offline_officers_are_not_offered_as_transfer_targets(
+        self, api_client, supervisor_role, report_officer_role
+    ):
+        supervisor = UserFactory(role=supervisor_role, is_staff=True)
+        offline_officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+
+        api_client.force_authenticate(user=supervisor)
+        response = api_client.get("/accounts/employees/handlers/")
+
+        assert response.status_code == 200
+        user_numbers = [row["user_number"] for row in response.data["results"]]
+        assert offline_officer.user_number not in user_numbers
+
     def test_report_officer_cannot_list_handlers(
         self, api_client, report_officer_role
     ):

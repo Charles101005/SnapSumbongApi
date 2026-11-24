@@ -8,6 +8,7 @@ class GetProfileResponseSerializer(serializers.Serializer):
     email = serializers.EmailField()
     contact_number = serializers.CharField(default=None)
     is_notified = serializers.BooleanField()
+    is_available = serializers.BooleanField()
     profile_picture = serializers.URLField(default=None)
 
     gender = serializers.CharField(source="get_gender_display", default=None)
@@ -42,3 +43,7 @@ class GetProfileImageSignatureResponseSerializer(serializers.Serializer):
 
 class VerifyEmailChangeResponseSerializer(serializers.Serializer):
     email = serializers.EmailField()
+
+
+class UpdateReportAvailabilityResponseSerializer(serializers.Serializer):
+    is_available = serializers.BooleanField()

@@ -91,6 +91,9 @@ class Users(AbstractBaseUser):
 
     assigned_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
+    # For assigning a report, if they are available to be assigned a report
+    is_available = models.BooleanField(default=True, db_index=True)
+
     last_active = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
