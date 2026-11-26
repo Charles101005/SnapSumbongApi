@@ -62,6 +62,11 @@ from apps.reports.domain_errors.report_error import (
     AiFlagReviewRequiredError,
     AiFlagReviewUnavailableError,
     AiFlagDecisionStatusMismatchError,
+    InvalidClaimantError,
+    AlreadyAssignedError,
+    AlreadyAssignedToSelfError,
+    TargetOfficerOnlineError,
+    ReportNotClaimableError,
 )
 from apps.accounts.services import UserService
 from apps.accounts.services.moderation_service import BAN_WARNING_THRESHOLD
@@ -431,7 +436,9 @@ class ReportService:
 
             authorized_reports = authorized_reports.exclude(status__in=closed_statuses)
 
-        queryset = authorized_reports.select_related("category")
+        # assigned_to is joined so the list serializer's "Assigned To" badge
+        # (and the claimable check) does not issue a query per row.
+        queryset = authorized_reports.select_related("category", "assigned_to")
 
         filter_map = {
             "category_id": "category__hazard_id",
@@ -459,6 +466,27 @@ class ReportService:
                 due_at__lt=timezone.now(),
             )
 
+        # "Claimable" mirrors ReportService.claim_report: an unassigned New
+        # report, or an Assigned report whose officer is gone — offline, or
+        # deactivated (an inactive account is never working, even if its
+        # presence flag was left behind). Exclude the viewer's own reports.
+        if query_filters.get("claimable"):
+            queryset = queryset.filter(
+                Q(status=HazardReports.Status.NEW.value, assigned_to__isnull=True)
+                | Q(
+                    status=HazardReports.Status.ASSIGNED.value,
+                    assigned_to__is_active=False,
+                )
+                | Q(
+                    status=HazardReports.Status.ASSIGNED.value,
+                    assigned_to__is_available=False,
+                )
+            ).exclude(assigned_to_id=user.user_id)
+
+        # The "Assigned to you" queue tab — the handler's own current work.
+        if query_filters.get("assigned_to_me"):
+            queryset = queryset.filter(assigned_to_id=user.user_id)
+
         search_query = query_filters.get("q")
         if search_query:
             search_terms = search_query.strip().split()
@@ -477,7 +505,7 @@ class ReportService:
     # Columns that can legitimately hold NULL, so their sort keeps empty values
     # at the bottom regardless of direction (a report with no SLA deadline or
     # severity should never jump to the top of a table).
-    _NULLABLE_ORDERING_FIELDS = {"due_at", "severity"}
+    _NULLABLE_ORDERING_FIELDS = {"due_at", "severity", "assigned_to__last_name"}
 
     @staticmethod
     def _apply_ordering(queryset: QuerySet, ordering: str | None) -> QuerySet:
@@ -502,6 +530,7 @@ class ReportService:
             "status",
             "severity",
             "is_ai_flagged",
+            "assigned_to__last_name",
         }
         if field not in allowed_fields:
             field = "created_at"
@@ -949,6 +978,94 @@ class ReportService:
         )
 
         return DomainResult.success(None)
+
+    @staticmethod
+    @transaction.atomic
+    def claim_report(*, user: Users, report_number: str) -> DomainResult[None]:
+        """Self-claim a New/unassigned report or one owned by an offline officer.
+
+        This is the handler-facing counterpart to ``transfer_report``: it does
+        not require ``report:assign`` (supervisors only), just the handler's own
+        ``report:update_assigned``. A claim is a self-assignment, so:
+
+        * NEW (unassigned) -> ASSIGNED, with the claimant as custodian.
+        * ASSIGNED -> ASSIGNED, only when the current assignee is offline.
+
+        The status of an already-Assigned report is left untouched, matching
+        the transfer contract (a handoff, not a workflow transition).
+        """
+        # Only active, online handlers can claim. Being offline is the whole
+        # reason a report becomes claimable, so an offline claimant is refused.
+        if not (user.is_staff and user.is_active and user.is_available):
+            return DomainResult.error(InvalidClaimantError)
+
+        if not AuthorizationService.has_perm(user, AllPermissions.REPORTS.UPDATE_ASSIGNED):
+            return DomainResult.error(InvalidClaimantError)
+
+        report = (
+            HazardReports.objects.select_for_update()
+            .select_related("assigned_to")
+            .filter(report_number__iexact=report_number)
+            .first()
+        )
+        if not report:
+            raise ReportDoesNotExistException()
+
+        current_status = HazardReports.Status(report.status)
+
+        if current_status == HazardReports.Status.NEW:
+            if report.assigned_to_id is not None:
+                return DomainResult.error(AlreadyAssignedError)
+
+            old_status = current_status
+            report.assigned_to = user
+            report.status = HazardReports.Status.ASSIGNED
+            report.save(update_fields=["assigned_to", "status"])
+
+            AuditLogService.log_report_transfer(
+                actor=user,
+                previous_assignee=None,
+                new_assignee=user,
+                remarks="Self-claimed from the New queue.",
+                report=report,
+            )
+            AuditLogService.log_report_status_change(
+                actor=user,
+                old_status=old_status.label,
+                new_status=report.status.label,
+                remarks="Self-claimed from the New queue.",
+                report=report,
+            )
+
+            return DomainResult.success(None)
+
+        if current_status == HazardReports.Status.ASSIGNED:
+            if report.assigned_to_id == user.user_id:
+                return DomainResult.error(AlreadyAssignedToSelfError)
+
+            # An active, online officer still owns their queue; claiming from
+            # them would silently steal in-flight work. Supervisors can
+            # transfer. An inactive account is never working, whatever its
+            # stale presence flag says.
+            owner = report.assigned_to
+            if owner and owner.is_active and owner.is_available:
+                return DomainResult.error(TargetOfficerOnlineError)
+
+            previous_assignee = report.assigned_to
+            report.assigned_to = user
+            report.save(update_fields=["assigned_to"])
+
+            AuditLogService.log_report_transfer(
+                actor=user,
+                previous_assignee=previous_assignee,
+                new_assignee=user,
+                remarks="Self-claimed from an offline officer.",
+                report=report,
+            )
+
+            return DomainResult.success(None)
+
+        return DomainResult.error(ReportNotClaimableError)
 
     @staticmethod
     @transaction.atomic

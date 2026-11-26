@@ -55,15 +55,24 @@ class TestGetAuthorizedReportMetrics:
             "closed": 1,
         }
 
-    def test_read_assigned_metrics_sees_only_assigned_reports(
+    def test_handler_sees_system_wide_metrics(
         self, supervisor_role, citizen_role, report_officer_role
     ):
-        _, handler = _seed_reports(citizen_role, report_officer_role)
+        # Report Officers hold report:read_all, so their counts must cover the
+        # same rows the operations table shows — otherwise the chips disagree
+        # with the table beneath them.
+        _seed_reports(citizen_role, report_officer_role)
 
-        metrics = AnalyticService.get_authorized_report_metrics(handler).value
+        metrics = AnalyticService.get_authorized_report_metrics(
+            UserFactory(role=report_officer_role, is_staff=True)
+        ).value
 
-        assert metrics["total_count"] == 3
-        assert metrics["count_by_status"] == {"new": 2, "resolved": 1}
+        assert metrics["total_count"] == 4
+        assert metrics["count_by_status"] == {
+            "new": 2,
+            "resolved": 1,
+            "closed": 1,
+        }
 
     def test_read_own_metrics_sees_only_submitted_reports(
         self, supervisor_role, citizen_role, report_officer_role

@@ -164,3 +164,33 @@ AiFlagDecisionStatusMismatchError = DomainError(
     status_code=status.HTTP_400_BAD_REQUEST,
     error_code="AI_FLAG_DECISION_STATUS_MISMATCH",
 )
+
+InvalidClaimantError = DomainError(
+    detail="Only active, online report handlers can claim reports.",
+    status_code=status.HTTP_403_FORBIDDEN,
+    error_code="INVALID_CLAIMANT",
+)
+
+AlreadyAssignedError = DomainError(
+    detail="This report is already assigned to an officer.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="ALREADY_ASSIGNED",
+)
+
+AlreadyAssignedToSelfError = DomainError(
+    detail="This report is already assigned to you.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="ALREADY_ASSIGNED_TO_SELF",
+)
+
+TargetOfficerOnlineError = DomainError(
+    detail="This report belongs to an online officer. Ask a supervisor to transfer it instead.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="TARGET_OFFICER_ONLINE",
+)
+
+ReportNotClaimableError = DomainError(
+    detail="Only New or Assigned reports can be claimed.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="REPORT_NOT_CLAIMABLE",
+)

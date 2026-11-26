@@ -36,9 +36,10 @@ class TestHazardReportMetricsView:
         assert data["count_by_status"]["invalid"] == 0
         assert data["count_by_status"]["in_progress"] == 0
 
-    def test_report_officer_sees_assigned_reports_only(
+    def test_report_officer_sees_system_wide_metrics(
         self, api_client, report_officer_role
     ):
+        # report:read_all means the officer's counts must match the full table.
         handler = UserFactory(role=report_officer_role, is_staff=True)
         outsider = UserFactory(role=report_officer_role, is_staff=True)
         HazardReportFactory(
@@ -56,11 +57,10 @@ class TestHazardReportMetricsView:
 
         assert response.status_code == 200
         data = response.json()
-        assert data["total_count"] == 2
+        assert data["total_count"] == 3
         assert data["count_by_status"]["new"] == 1
         assert data["count_by_status"]["resolved"] == 1
-        # The outsider's report must not leak into this officer's metrics.
-        assert data["count_by_status"]["in_progress"] == 0
+        assert data["count_by_status"]["in_progress"] == 1
 
     def test_in_progress_count_is_serialized(self, api_client, report_officer_role):
         handler = UserFactory(role=report_officer_role, is_staff=True)

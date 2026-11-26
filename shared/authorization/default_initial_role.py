@@ -86,15 +86,19 @@ class AllDefaultRoles:
     REPORT_OFFICER: RoleDefinition = RoleDefinition(
         name=AllDefaultRoleNames.REPORT_OFFICER,
         code=AllDefaultRoleNames.REPORT_OFFICER.replace(" ", "_").upper(),
-        description=" ".join("""Grants the permission to view, manage and process assigned reports.""".split()),
+        description=" ".join("""Grants the permission to view all reports, and to manage and process the reports assigned to them.""".split()),
         is_protected=False,
         permissions=(
+            AllPermissions.REPORTS.READ_ALL,
             AllPermissions.REPORTS.READ_ASSIGNED,
             AllPermissions.REPORTS.UPDATE_ASSIGNED,
 
             AllPermissions.USERS.READ_OWN,
             AllPermissions.USERS.UPDATE_OWN,
 
+            # System-wide metrics so the dashboard and summary chips match the
+            # report:read_all table. Handler performance stays separate.
+            AllPermissions.ANALYTICS.READ_ALL_METRICS,
             AllPermissions.ANALYTICS.READ_ASSIGNED_METRICS,
         )
     )

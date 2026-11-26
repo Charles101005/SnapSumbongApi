@@ -24,15 +24,23 @@ def _legacy_activity_label(value) -> str | None:
     return LEGACY_STATUS_ACTIVITY_LABELS.get(code)
 
 
-def _staff_display_name(user) -> dict[str, str] | None:
+def _staff_display_name(user, *, with_availability: bool = False) -> dict | None:
     if not user:
         return None
 
     middle_name = f" {user.middle_name[0].upper()}." if user.middle_name else ""
-    return {
+    data = {
         "email": user.email,
         "name": f"{user.last_name}, {user.first_name}{middle_name}",
     }
+    if with_availability:
+        # Presence drives the online/offline badge and the self-claim gate on
+        # the operations table (an offline assignee's reports are claimable).
+        # is_active matters too: a deactivated account is never working, even
+        # if its presence flag was left behind.
+        data["is_available"] = bool(user.is_available)
+        data["is_active"] = bool(user.is_active)
+    return data
 
 
 def _status_display(value) -> str | None:
@@ -101,12 +109,19 @@ class GetReportListResponseSerializer(serializers.Serializer):
     # module can compute average resolution time and SLA on-time rates from
     # the list response without extra detail calls.
     resolved_at = serializers.DateTimeField(allow_null=True)
+    # Staff-only: current assignee + presence, so the operations table can show
+    # "Assigned To" with an online/offline dot and decide whether a report is
+    # claimable (unassigned New, or assigned to an offline officer).
+    assigned_to = serializers.SerializerMethodField()
 
     def get_category(self, value) -> str:
         return value.category.hazard_name
 
     def get_status(self, value) -> str:
         return HazardReports.Status(value.status).label
+
+    def get_assigned_to(self, value) -> dict | None:
+        return _staff_display_name(value.assigned_to, with_availability=True)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -118,6 +133,7 @@ class GetReportListResponseSerializer(serializers.Serializer):
             data.pop("resolved_at", None)
             data.pop("is_ai_flagged", None)
             data.pop("ai_flag_reasons", None)
+            data.pop("assigned_to", None)
 
         return data
 
@@ -206,7 +222,7 @@ class GetReportDetailResponseSerializer(serializers.Serializer):
         return value.reported_by.user_number
 
     def get_assigned_to(self, value) -> dict | None:
-        return _staff_display_name(value.assigned_to)
+        return _staff_display_name(value.assigned_to, with_availability=True)
 
     def get_validated_by(self, value) -> dict | None:
         return _staff_display_name(value.validated_by)

@@ -294,7 +294,10 @@ class UserService:
     def deactivate_account(user: Users) -> DomainResult[None]:
         if user.is_active:
             user.is_active = False
-            user.save(update_fields=["is_active", "updated_at"])
+            # Presence is meaningless for a deactivated account; clearing it is
+            # what lets other handlers claim this officer's open reports.
+            user.is_available = False
+            user.save(update_fields=["is_active", "is_available", "updated_at"])
 
             transaction.on_commit(
                 lambda: EmailService.send_user_self_deactivation(
@@ -552,6 +555,14 @@ class UserService:
             changes["is_active"] = {"from": user.is_active, "to": is_active}
             user.is_active = is_active
             updated_fields.append("is_active")
+
+            # A deactivated handler is never working: clear presence too, so
+            # their open reports become claimable and the presence badge stops
+            # reporting a dead account as online.
+            if is_active is False and user.is_available:
+                changes.setdefault("is_available", {"from": True, "to": False})
+                user.is_available = False
+                updated_fields.append("is_available")
 
         if role_id is not None and role_id != user.role_id:
             AuthorizationService.require_perm(actor, AllPermissions.EMPLOYEES.ASSIGN_ROLE)

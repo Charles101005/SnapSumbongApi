@@ -149,6 +149,22 @@ class ReportTransferView(APIView):
         )
 
 
+class ReportClaimView(APIView):
+    # Handlers self-claim New/unassigned reports or ones owned by an offline
+    # officer. This needs only report:update_assigned (not report:assign).
+    @rate_limit(StandardRateLimit)
+    @require_perm(AllPermissions.REPORTS.UPDATE_ASSIGNED)
+    def post(self, request: Request, report_number: str) -> Response:
+        result = ReportService.claim_report(
+            user=request.user,
+            report_number=report_number,
+        )
+
+        return DomainResultResponse(result).respond(
+            success_status_code=status.HTTP_200_OK,
+        )
+
+
 class ReportDetailView(APIView):
     @require_any_perms(
         AllPermissions.REPORTS.READ_ALL,

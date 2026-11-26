@@ -959,7 +959,9 @@ class TestUpdateStaffAuditLogging:
         )
 
         log = AuditLogs.objects.get(action=AuditLogs.ActionType.DEACTIVATE)
-        assert "(changed: Account Status)" in log.description
+        # Deactivation also clears presence (so the handler's queue becomes
+        # claimable), so both changed fields are listed.
+        assert "(changed: Account Status, Report Availability)" in log.description
         assert "is_active" not in log.description
 
     def test_no_change_logs_nothing(self, system_admin_role, report_officer_role):

@@ -294,7 +294,9 @@ class TestOverviewLiveBacklog:
 
 @pytest.mark.django_db
 class TestOverviewScoping:
-    def test_officer_sees_only_assigned_reports(self, report_officer_role, supervisor_role):
+    def test_officer_sees_system_wide_overview(self, report_officer_role, supervisor_role):
+        # Handlers can read every report, so the period overview covers them
+        # all; scoping to their own desk would contradict the operations table.
         officer = _handler(report_officer_role)
         other = _handler(supervisor_role)
         HazardReportFactory(assigned_to=officer, severity="P1")
@@ -302,9 +304,9 @@ class TestOverviewScoping:
 
         result = AnalyticService.get_report_overview(user=officer, **_today_range()).value
 
-        assert result["intake"]["total"] == 1
+        assert result["intake"]["total"] == 2
         assert result["intake"]["by_severity"]["P1"] == 1
-        assert result["intake"]["by_severity"]["P2"] == 0
+        assert result["intake"]["by_severity"]["P2"] == 1
 
     def test_citizen_sees_only_own_filings(self, citizen_role):
         citizen = UserFactory(role=citizen_role)

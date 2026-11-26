@@ -313,21 +313,27 @@ class AnalyticService:
         Scoped to the viewer's report-read permissions exactly like the
         overview, and sorted alphabetically — the table describes the
         team, it does not rank it.
+
+        Team-wide rows are performance data, so they stay behind
+        ``analytic:read_handler_performance`` even for viewers who can read
+        every report. Without it (report officers), the table is narrowed to
+        the viewer's own row.
         """
         parsed = _parse_range(from_date, to_date)
         if parsed is None:
             return DomainResult.error(InvalidAnalyticsRangeError)
         start, end = parsed
 
-        reports = _apply_date_bounds(
-            AnalyticService._scoped_reports(user).filter(
-                due_at__isnull=False,
-                assigned_to_id__isnull=False,
-            ),
-            "due_at",
-            start,
-            end,
+        reports = AnalyticService._scoped_reports(user).filter(
+            due_at__isnull=False,
+            assigned_to_id__isnull=False,
         )
+        if not AuthorizationService.has_perm(
+            user, AllPermissions.ANALYTICS.READ_HANDLER_PERFORMANCE
+        ):
+            reports = reports.filter(assigned_to_id=user.user_id)
+
+        reports = _apply_date_bounds(reports, "due_at", start, end)
 
         handlers: dict[str, dict] = {}
         rows = reports.values_list(

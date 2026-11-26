@@ -90,6 +90,8 @@ REPORT_LIST_ORDERING_CHOICES = [
     "-severity",
     "is_ai_flagged",
     "-is_ai_flagged",
+    "assigned_to__last_name",
+    "-assigned_to__last_name",
 ]
 
 
@@ -105,6 +107,13 @@ class GetReportListRequestSerializer(serializers.Serializer):
     #staff only
     exclude_closed = serializers.BooleanField(required=False, default=False)
     overdue = serializers.BooleanField(required=False, default=False)
+    # Only reports the requesting handler could self-claim: unassigned New
+    # reports, or Assigned reports whose assignee is offline. Resolved
+    # server-side so the page count matches the filtered rows.
+    claimable = serializers.BooleanField(required=False, default=False)
+    # The "Assigned to you" queue tab: only reports whose current assignee is
+    # the requesting user. Kept server-side for the same pagination reason.
+    assigned_to_me = serializers.BooleanField(required=False, default=False)
     severity = serializers.CharField(required=False, min_length=2, max_length=2)
     from_date = serializers.DateField(required=False)
     to_date = serializers.DateField(required=False)
@@ -122,6 +131,8 @@ class GetReportListRequestSerializer(serializers.Serializer):
         else:
             attrs.pop("exclude_closed", None)
             attrs.pop("overdue", None)
+            attrs.pop("claimable", None)
+            attrs.pop("assigned_to_me", None)
             attrs.pop("severity", None)
             attrs.pop("from_date", None)
             attrs.pop("to_date", None)

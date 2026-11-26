@@ -165,8 +165,9 @@ class TestHandlerWorkloadMetrics:
         assert names.index(_name(quiet)) < names.index(_name(busy))
 
     def test_scoped_to_viewer_report_read_scope(self, system_admin_role, report_officer_role):
-        # Admin (read_all) sees the whole team; an officer (read_assigned)
-        # only sees reports sitting on their own desk.
+        # Admin (handler-performance) sees the whole team; an officer without
+        # that permission only sees their own row, even though report:read_all
+        # lets them see every report.
         admin = _viewer(system_admin_role)
         officer = _handler(report_officer_role)
         other = _handler(report_officer_role)
