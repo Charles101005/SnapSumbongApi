@@ -99,6 +99,18 @@ UnbanTargetNotCitizenError = DomainError(
     error_code="UNBAN_TARGET_NOT_CITIZEN",
 )
 
+EmployeeNotReportHandlerError = DomainError(
+    detail="Only report handlers can be marked online or offline.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="EMPLOYEE_NOT_REPORT_HANDLER",
+)
+
+EmployeeInactiveError = DomainError(
+    detail="Reactivate this employee before marking them available for reports.",
+    status_code=status.HTTP_409_CONFLICT,
+    error_code="EMPLOYEE_INACTIVE",
+)
+
 PasswordReuseError = DomainError(
     detail="Your new password cannot be the same as your current password.",
     status_code=status.HTTP_400_BAD_REQUEST,

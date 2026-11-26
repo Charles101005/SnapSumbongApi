@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from shared.results import DomainResultResponse
 from shared.authorization import AllPermissions
 from shared.authorization.decorators import require_perm, require_any_perms
+from shared.authorization.service import AuthorizationService
 from shared.ratelimit import rate_limit, StandardRateLimit
 from shared.pagination import SmallListPagination
 from apps.accounts.services import UserService
@@ -21,7 +22,10 @@ from apps.accounts.serializers.response.user_serializer import (
 )
 
 class EmployeeListView(APIView):
-    @require_perm(AllPermissions.EMPLOYEES.READ_ALL)
+    @require_any_perms(
+        AllPermissions.EMPLOYEES.READ_ALL,
+        AllPermissions.EMPLOYEES.READ_HANDLERS,
+    )
     def get(self, request: Request) -> Response:
         serializer = UserListRequestSerializer(
             data=request.query_params,
@@ -30,9 +34,20 @@ class EmployeeListView(APIView):
         serializer.is_valid(raise_exception=True)
 
         validated_data = serializer.validated_data
+        # read_handlers is a scoped read grant: it exposes only staff whose
+        # role can handle hazard reports. Full employee readers are unscoped.
+        restrict_to_handlers = (
+            not AuthorizationService.has_perm(
+                request.user, AllPermissions.EMPLOYEES.READ_ALL
+            )
+            and AuthorizationService.has_perm(
+                request.user, AllPermissions.EMPLOYEES.READ_HANDLERS
+            )
+        )
         result = UserService.list_users(
             is_staff=True,
-            query_filters=validated_data
+            query_filters=validated_data,
+            restrict_to_handlers=restrict_to_handlers,
         )
 
         return DomainResultResponse(result).respond_with_pagination(
@@ -101,11 +116,23 @@ class EmployeeHandlersListView(APIView):
 
 
 class EmployeeDetailView(APIView):
-    @require_perm(AllPermissions.EMPLOYEES.READ_ALL)
+    @require_any_perms(
+        AllPermissions.EMPLOYEES.READ_ALL,
+        AllPermissions.EMPLOYEES.READ_HANDLERS,
+    )
     def get(self, request: Request, user_number: str) -> Response:
+        restrict_to_handlers = (
+            not AuthorizationService.has_perm(
+                request.user, AllPermissions.EMPLOYEES.READ_ALL
+            )
+            and AuthorizationService.has_perm(
+                request.user, AllPermissions.EMPLOYEES.READ_HANDLERS
+            )
+        )
         result = UserService.get_user(
             user_number=user_number,
-            is_staff=True
+            is_staff=True,
+            restrict_to_handlers=restrict_to_handlers,
         )
 
         return DomainResultResponse(result).respond(
@@ -119,6 +146,7 @@ class EmployeeDetailView(APIView):
         AllPermissions.EMPLOYEES.ASSIGN_ROLE,
         AllPermissions.EMPLOYEES.ACTIVATE_ANY,
         AllPermissions.EMPLOYEES.DEACTIVATE_ANY,
+        AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY,
     )
     def patch(self, request: Request, user_number: str) -> Response:
         serializer = UserUpdateRequestSerializer(

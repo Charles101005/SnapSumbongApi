@@ -31,6 +31,12 @@ class EmployeePermissions:
         module=_module,
     )
 
+    UPDATE_AVAILABILITY: PermissionDefinition = PermissionDefinition(
+        name='employee:update_availability',
+        description='Allows the role to UPDATE a report handler\'s availability',
+        module=_module,
+    )
+
     ASSIGN_ROLE: PermissionDefinition = PermissionDefinition(
         name='employee:assign_role',
         description='Allows the role to ASSIGN roles to employees',

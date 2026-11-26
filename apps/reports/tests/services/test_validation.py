@@ -6,6 +6,7 @@ from django.utils import timezone
 from apps.reports.models import HazardReports
 from apps.reports.services import ReportService
 from apps.reports.domain_errors.report_error import ValidatorNameRequiredError
+from apps.reports.exceptions.report_exception import ReportDoesNotExistException
 from apps.reports.tests.factories import HazardReportFactory
 from apps.accounts.tests.factories import UserFactory
 
@@ -104,17 +105,21 @@ class TestDeclaredValidator:
         report.refresh_from_db()
         assert report.validated_by_name == "Juan Dela Cruz"
 
-    def test_different_staff_member_can_also_resolve(self, report_officer_role, supervisor_role):
+    def test_non_assignee_with_read_all_cannot_resolve(
+            self, report_officer_role, supervisor_role
+    ):
+        # A broad reader (report:read_all) is not an editor of someone else's
+        # assignment: only the assignee's queue is updatable.
         assignee = UserFactory(role=report_officer_role, is_staff=True)
         resolver = UserFactory(role=supervisor_role, is_staff=True)
         report = self._assigned_report()
         report.assigned_to = assignee
         report.save(update_fields=["assigned_to"])
 
-        result = _resolve(resolver, report, validated_by_name="Engr. Santos")
+        with pytest.raises(ReportDoesNotExistException):
+            _resolve(resolver, report, validated_by_name="Engr. Santos")
 
-        assert result.is_success
         report.refresh_from_db()
-        assert report.status == HazardReports.Status.RESOLVED
-        assert report.validated_by_name == "Engr. Santos"
-        assert report.validated_by_id == resolver.user_id
+        assert report.status == HazardReports.Status.IN_PROGRESS
+        assert report.validated_by_name is None
+        assert report.validated_by_id is None

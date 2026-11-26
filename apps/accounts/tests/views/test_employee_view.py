@@ -1,8 +1,14 @@
 import pytest
 
-from apps.accounts.models import Users
-from apps.accounts.tests.factories import UserFactory
+from apps.accounts.models import Permissions, Users
+from apps.accounts.tests.factories import RoleFactory, UserFactory
+from shared.authorization import AllPermissions
 from external.storage import StorageService, UploadIntent
+
+
+def _role_with_permissions(*permission_names):
+    permissions = Permissions.objects.filter(permission_name__in=permission_names)
+    return RoleFactory(permissions=list(permissions))
 
 
 EMPLOYEES_URL = '/accounts/employees/'
@@ -376,3 +382,189 @@ class TestEmployeeDetailPatch:
         )
 
         assert response.status_code == 403
+
+
+@pytest.mark.django_db
+class TestEmployeeHandlerScopedRead:
+    def test_handler_only_reader_sees_only_active_handlers(
+            self,
+            api_client,
+            seeded_rbac,
+            report_officer_role,
+            supervisor_role,
+            system_admin_role,
+    ):
+        viewer_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.READ_HANDLERS.name
+        )
+        viewer = UserFactory(role=viewer_role, is_staff=True)
+        online_officer = UserFactory(role=report_officer_role, is_staff=True)
+        offline_officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        inactive_officer = UserFactory(
+            role=report_officer_role, is_staff=True, is_active=False
+        )
+        supervisor = UserFactory(role=supervisor_role, is_staff=True)
+        admin = UserFactory(role=system_admin_role, is_staff=True)
+        api_client.force_authenticate(user=viewer)
+
+        response = api_client.get(EMPLOYEES_URL)
+
+        assert response.status_code == 200
+        user_numbers = [row['user_number'] for row in response.json()['results']]
+        assert online_officer.user_number in user_numbers
+        assert offline_officer.user_number in user_numbers
+        assert inactive_officer.user_number not in user_numbers
+        assert supervisor.user_number not in user_numbers
+        assert admin.user_number not in user_numbers
+        assert viewer.user_number not in user_numbers
+
+    def test_handler_only_reader_can_read_handler_detail(
+            self, api_client, seeded_rbac, report_officer_role
+    ):
+        viewer_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.READ_HANDLERS.name
+        )
+        viewer = UserFactory(role=viewer_role, is_staff=True)
+        officer = UserFactory(role=report_officer_role, is_staff=True)
+        api_client.force_authenticate(user=viewer)
+
+        response = api_client.get(f'{EMPLOYEES_URL}{officer.user_number}/')
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data['user_number'] == officer.user_number
+        assert data['is_report_handler'] is True
+
+    def test_handler_only_reader_cannot_read_non_handler_detail(
+            self, api_client, seeded_rbac, supervisor_role
+    ):
+        viewer_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.READ_HANDLERS.name
+        )
+        viewer = UserFactory(role=viewer_role, is_staff=True)
+        supervisor = UserFactory(role=supervisor_role, is_staff=True)
+        api_client.force_authenticate(user=viewer)
+
+        response = api_client.get(f'{EMPLOYEES_URL}{supervisor.user_number}/')
+
+        assert response.status_code == 404
+
+    def test_is_available_filter_returns_offline_handlers(
+            self,
+            api_client,
+            system_admin_role,
+            report_officer_role,
+    ):
+        admin = UserFactory(role=system_admin_role, is_staff=True)
+        online = UserFactory(role=report_officer_role, is_staff=True)
+        offline = UserFactory(
+            role=report_officer_role, is_staff=True, is_available=False
+        )
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.get(EMPLOYEES_URL, {'is_available': 'false'})
+
+        assert response.status_code == 200
+        user_numbers = [row['user_number'] for row in response.json()['results']]
+        assert offline.user_number in user_numbers
+        assert online.user_number not in user_numbers
+
+
+@pytest.mark.django_db
+class TestEmployeeAvailabilityPatch:
+    def test_update_availability_permission_can_toggle_presence(
+            self,
+            api_client,
+            seeded_rbac,
+            report_officer_role,
+            system_admin_role,
+    ):
+        actor_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY.name
+        )
+        actor = UserFactory(role=actor_role, is_staff=True)
+        officer = UserFactory(role=report_officer_role, is_staff=True)
+        api_client.force_authenticate(user=actor)
+
+        response = api_client.patch(
+            f'{EMPLOYEES_URL}{officer.user_number}/',
+            {'is_available': False},
+            format='json',
+        )
+
+        assert response.status_code == 200
+        officer.refresh_from_db()
+        assert officer.is_available is False
+
+    def test_update_availability_permission_cannot_edit_profile(
+            self,
+            api_client,
+            seeded_rbac,
+            report_officer_role,
+    ):
+        actor_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY.name
+        )
+        actor = UserFactory(role=actor_role, is_staff=True)
+        officer = UserFactory(role=report_officer_role, is_staff=True)
+        api_client.force_authenticate(user=actor)
+
+        response = api_client.patch(
+            f'{EMPLOYEES_URL}{officer.user_number}/',
+            {'first_name': 'Updated'},
+            format='json',
+        )
+
+        assert response.status_code == 403
+        officer.refresh_from_db()
+        assert officer.first_name != 'Updated'
+
+    def test_cannot_toggle_availability_for_non_handler(
+            self,
+            api_client,
+            system_admin_role,
+            supervisor_role,
+    ):
+        admin = UserFactory(role=system_admin_role, is_staff=True)
+        supervisor = UserFactory(role=supervisor_role, is_staff=True)
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.patch(
+            f'{EMPLOYEES_URL}{supervisor.user_number}/',
+            {'is_available': False},
+            format='json',
+        )
+
+        assert response.status_code == 409
+        assert response.json()['error_code'] == 'EMPLOYEE_NOT_REPORT_HANDLER'
+
+    def test_inactive_handler_cannot_be_marked_online(
+            self,
+            api_client,
+            seeded_rbac,
+            report_officer_role,
+    ):
+        actor_role = _role_with_permissions(
+            AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY.name
+        )
+        actor = UserFactory(role=actor_role, is_staff=True)
+        officer = UserFactory(
+            role=report_officer_role,
+            is_staff=True,
+            is_active=False,
+            is_available=False,
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = api_client.patch(
+            f'{EMPLOYEES_URL}{officer.user_number}/',
+            {'is_available': True},
+            format='json',
+        )
+
+        assert response.status_code == 409
+        assert response.json()['error_code'] == 'EMPLOYEE_INACTIVE'
+        officer.refresh_from_db()
+        assert officer.is_available is False

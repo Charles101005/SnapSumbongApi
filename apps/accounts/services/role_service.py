@@ -7,6 +7,7 @@ from django.db.models import Q
 
 from apps.accounts.models import Roles, Permissions
 from shared.results import DomainResult
+from shared.authorization import AllPermissions
 from shared.authorization.default_initial_role import AllDefaultRoles
 from apps.audits.services import AuditLogService
 from apps.accounts.models import Users
@@ -20,13 +21,25 @@ from apps.accounts.domain_errors.role_error import RoleAlreadyExistError, Permis
 
 class RoleService:
     @staticmethod
-    def list_roles_for_lookup(*, exclude_citizen: bool = False) -> DomainResult[Roles]:
+    def list_roles_for_lookup(
+            *,
+            exclude_citizen: bool = False,
+            handler_only: bool = False,
+    ) -> DomainResult[Roles]:
         roles = Roles.objects.filter(is_active=True)
 
         if exclude_citizen:
             roles = roles.exclude(
                 role_code=AllDefaultRoles.get_citizen_role().code
             )
+
+        if handler_only:
+            # Scoped employee readers may only pick roles that can actually
+            # receive reports; this keeps their filter consistent with the
+            # employee rows the API returns.
+            roles = roles.filter(
+                permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name
+            ).distinct()
 
         return DomainResult.success(roles.values("role_id", "role_name"))
 

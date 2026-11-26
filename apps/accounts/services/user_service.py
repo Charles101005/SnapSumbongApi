@@ -7,7 +7,7 @@ from typing import Any, ClassVar
 from datetime import date
 
 from django.contrib.auth.hashers import make_password
-from django.db.models import Q, Count, F
+from django.db.models import Q, Count, F, Exists, OuterRef
 from django.db import transaction
 from django.conf import settings
 
@@ -20,7 +20,9 @@ from apps.accounts.domain_errors.user_error import (
     UserNotFoundError,
     IncorrectAccountCredentialsError,
     SelfUpdateDeniedError,
-    PasswordReuseError
+    PasswordReuseError,
+    EmployeeNotReportHandlerError,
+    EmployeeInactiveError,
 )
 from shared.authorization.default_initial_role import AllDefaultRoles
 from shared.authorization.service import AuthorizationService
@@ -35,6 +37,35 @@ logger = logging.getLogger(__name__)
 
 
 class UserService:
+    @staticmethod
+    def _report_handler_annotation():
+        # A report handler is a staff member whose role can update assigned
+        # reports. The annotation keeps list/detail serializers from issuing a
+        # permission query per row.
+        return Exists(
+            Roles.objects.filter(
+                role_id=OuterRef("role_id"),
+                permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
+            )
+        )
+
+    @staticmethod
+    def _schedule_waiting_report_sweep(*, user_id: int) -> None:
+        # Coming back online should pick up reports that queued while every
+        # handler was offline. Imported lazily to avoid an accounts -> reports
+        # module-level dependency (reports already imports us).
+        def _sweep():
+            from apps.reports.services.report_service import ReportService
+            try:
+                ReportService.process_waiting_reports()
+            except Exception:
+                logger.exception(
+                    "Failed to assign waiting reports after user %s came online",
+                    user_id,
+                )
+
+        transaction.on_commit(_sweep)
+
     @staticmethod
     def _generate_secure_temp_password(length: int=12) -> str:
         lowercase = string.ascii_lowercase
@@ -202,6 +233,8 @@ class UserService:
             role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
         ).select_related(
             "role"
+        ).annotate(
+            is_report_handler=UserService._report_handler_annotation()
         ).distinct()
 
         search_query = (query_filters or {}).get("q")
@@ -230,17 +263,7 @@ class UserService:
             user.save(update_fields=["is_available", "updated_at"])
 
         if became_available:
-            # Coming back online should pick up reports that queued while
-            # everyone was offline. Imported here to avoid an accounts ->
-            # reports module-level dependency (reports already imports us).
-            from apps.reports.services.report_service import ReportService
-            try:
-                ReportService.process_waiting_reports()
-            except Exception:
-                logger.exception(
-                    "Failed to assign waiting reports after user %s came online",
-                    user.user_id,
-                )
+            UserService._schedule_waiting_report_sweep(user_id=user.user_id)
 
         return DomainResult.success(user)
 
@@ -324,7 +347,8 @@ class UserService:
     def list_users(
             *,
             is_staff: bool,
-            query_filters: dict[str, Any]
+            query_filters: dict[str, Any],
+            restrict_to_handlers: bool = False,
     ) -> DomainResult[Users]:
         queryset = Users.objects.filter(
             is_staff=is_staff
@@ -332,7 +356,11 @@ class UserService:
             "role"
         )
 
-        if not is_staff:
+        if is_staff:
+            queryset = queryset.annotate(
+                is_report_handler=UserService._report_handler_annotation()
+            )
+        else:
             queryset = queryset.annotate(
                 warning_count=Count("received_warnings")
             )
@@ -341,6 +369,8 @@ class UserService:
             "is_active": "is_active",
             "role_id": "role_id",
         }
+        if is_staff:
+            filter_map["is_available"] = "is_available"
 
         filters = {
             filter_map[field]: value
@@ -348,8 +378,19 @@ class UserService:
             if field in filter_map and value is not None
         }
 
+        # Handler-scoped viewers only see active handler accounts. Ignore a
+        # contradictory is_active filter rather than returning an empty page.
+        if restrict_to_handlers:
+            filters.pop("is_active", None)
+
         if filters:
             queryset = queryset.filter(**filters)
+
+        if restrict_to_handlers:
+            queryset = queryset.filter(
+                is_active=True,
+                role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
+            ).distinct()
 
         # Only citizens carry warnings, so this filter is a no-op for staff
         if not is_staff and query_filters.get("ban_eligible") is True:
@@ -375,16 +416,27 @@ class UserService:
             *,
             user_number: str,
             is_staff: bool,
+            restrict_to_handlers: bool = False,
     ) -> DomainResult[Users]:
         queryset = Users.objects.filter(
             user_number__iexact=user_number,
             is_staff=is_staff
         ).select_related("role")
 
-        if not is_staff:
+        if is_staff:
+            queryset = queryset.annotate(
+                is_report_handler=UserService._report_handler_annotation()
+            )
+        else:
             queryset = queryset.annotate(
                 warning_count=Count("received_warnings")
             )
+
+        if restrict_to_handlers:
+            queryset = queryset.filter(
+                is_active=True,
+                role__permissions__permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name,
+            ).distinct()
 
         user = queryset.first()
 
@@ -407,6 +459,7 @@ class UserService:
         "city_code": "City",
         "barangay_code": "Barangay",
         "is_active": "Account Status",
+        "is_available": "Report Availability",
     }
 
     @staticmethod
@@ -456,6 +509,7 @@ class UserService:
         changes: dict[str, dict[str, Any]] = {}
         is_active: bool|None = fields.get("is_active")
         role_id: int|None = fields.get("role_id")
+        is_available: bool|None = fields.get("is_available")
 
         info_fields: list[str] = [
             "email",
@@ -513,6 +567,26 @@ class UserService:
             user.role = role
             updated_fields.append("role_id")
 
+        if is_available is not None and is_available != user.is_available:
+            # Presence is a narrow administrative action: a role that can
+            # toggle it must not implicitly gain full profile-edit rights.
+            AuthorizationService.require_perm(
+                actor,
+                AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY,
+            )
+
+            if not user.role.permissions.filter(
+                permission_name=AllPermissions.REPORTS.UPDATE_ASSIGNED.name
+            ).exists():
+                return DomainResult.error(EmployeeNotReportHandlerError)
+
+            if is_available and not user.is_active:
+                return DomainResult.error(EmployeeInactiveError)
+
+            changes["is_available"] = {"from": user.is_available, "to": is_available}
+            user.is_available = is_available
+            updated_fields.append("is_available")
+
         if updated_fields:
             updated_fields.append("updated_at")
             user.save(update_fields=updated_fields)
@@ -542,6 +616,9 @@ class UserService:
                     ),
                     payload={"changes": changes},
                 )
+
+            if changes.get("is_available", {}).get("to") is True:
+                UserService._schedule_waiting_report_sweep(user_id=user.user_id)
 
         return DomainResult.success(None)
 

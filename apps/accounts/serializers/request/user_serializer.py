@@ -33,12 +33,14 @@ class UserListRequestSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
     role_id = serializers.IntegerField(required=False)
     ban_eligible = serializers.BooleanField(required=False, allow_null=True, default=None)
+    is_available = serializers.BooleanField(required=False, allow_null=True, default=None)
 
     def validate(self, attrs):
         is_staff: bool = self.context.get("is_staff")
 
         if not is_staff:
             attrs.pop("role_id", None)
+            attrs.pop("is_available", None)
         else:
             attrs.pop("ban_eligible", None)
 
@@ -69,6 +71,7 @@ class UserUpdateRequestSerializer(serializers.Serializer):
     barangay_code = serializers.CharField(validators=[ten_digit_psgc_code_validator])
 
     is_active = serializers.BooleanField()
+    is_available = serializers.BooleanField(required=False)
 
     def validate_profile_picture(self, value):
         if value in (None, ""):
@@ -101,7 +104,8 @@ class UserUpdateRequestSerializer(serializers.Serializer):
             "region_code",
             "province_code",
             "city_code",
-            "barangay_code"
+            "barangay_code",
+            "is_available",
         }
 
         is_staff: bool = self.context.get("is_staff")

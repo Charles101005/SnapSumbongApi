@@ -1,6 +1,8 @@
 import pytest
 
-from apps.accounts.tests.factories import UserFactory
+from apps.accounts.models import Permissions
+from apps.accounts.tests.factories import RoleFactory, UserFactory
+from shared.authorization import AllPermissions
 
 
 LOOKUP_ROLES_URL = '/accounts/lookup/roles/'
@@ -108,3 +110,30 @@ class TestLookupPermissionsView:
         response = api_client.get(LOOKUP_PERMISSIONS_URL)
 
         assert response.status_code == 401
+
+
+@pytest.mark.django_db
+class TestHandlerScopedRoleLookup:
+    def test_handler_only_reader_sees_only_handler_capable_roles(
+            self,
+            api_client,
+            seeded_rbac,
+            report_officer_role,
+            supervisor_role,
+            citizen_role,
+    ):
+        viewer_permission = Permissions.objects.get(
+            permission_name=AllPermissions.EMPLOYEES.READ_HANDLERS.name
+        )
+        viewer_role = RoleFactory(permissions=[viewer_permission])
+        viewer = UserFactory(role=viewer_role, is_staff=True)
+        api_client.force_authenticate(user=viewer)
+
+        response = api_client.get(LOOKUP_ROLES_URL, {'exclude_citizen': 'true'})
+
+        assert response.status_code == 200
+        role_ids = [row['role_id'] for row in response.json()]
+        assert report_officer_role.role_id in role_ids
+        assert supervisor_role.role_id not in role_ids
+        assert citizen_role.role_id not in role_ids
+        assert viewer_role.role_id not in role_ids

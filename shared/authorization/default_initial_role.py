@@ -35,6 +35,7 @@ class AllDefaultRoles:
             AllPermissions.EMPLOYEES.DEACTIVATE_ANY,
             AllPermissions.EMPLOYEES.ACTIVATE_ANY,
             AllPermissions.EMPLOYEES.READ_HANDLERS,
+            AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY,
 
             AllPermissions.ROLES.CREATE,
             AllPermissions.ROLES.READ_ALL,
@@ -70,6 +71,7 @@ class AllDefaultRoles:
             AllPermissions.USERS.UPDATE_OWN,
 
             AllPermissions.EMPLOYEES.READ_HANDLERS,
+            AllPermissions.EMPLOYEES.UPDATE_AVAILABILITY,
 
             AllPermissions.ANALYTICS.READ_HANDLER_PERFORMANCE,
             AllPermissions.ANALYTICS.READ_ALL_METRICS,

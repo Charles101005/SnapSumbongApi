@@ -22,6 +22,7 @@ class UserListResponseSerializer(serializers.Serializer):
     role = serializers.CharField(source='role.role_name')
     is_active = serializers.BooleanField()
     is_available = serializers.BooleanField()
+    is_report_handler = serializers.BooleanField(read_only=True)
     last_active = serializers.DateTimeField()
     warning_count = serializers.IntegerField(default=0, required=False)
 
@@ -57,6 +58,8 @@ class UserDetailResponseSerializer(serializers.Serializer):
     role_id = serializers.IntegerField()
 
     is_active = serializers.BooleanField()
+    is_available = serializers.BooleanField()
+    is_report_handler = serializers.BooleanField(read_only=True)
     warning_count = serializers.IntegerField(default=0, required=False)
 
     last_active = serializers.DateTimeField()

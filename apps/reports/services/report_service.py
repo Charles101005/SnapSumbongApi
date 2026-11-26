@@ -566,9 +566,15 @@ class ReportService:
             activity: str|None=None,
             activity_remarks: str|None=None,
     ) -> DomainResult[None]:
-        authorized_reports = ReportService._authorized_reports(user=user)
-
-        report = authorized_reports.filter(report_number__iexact=report_number).first()
+        # report:update_assigned only covers the officer's own queue. Broad
+        # read access (report:read_all) is a visibility grant, not an edit
+        # grant, so it must not widen this update path to every report. An
+        # unassigned report stays editable so an officer can claim it by
+        # moving it to Assigned (which makes them the custodian below).
+        report = HazardReports.objects.filter(
+            report_number__iexact=report_number,
+            assigned_to_id=user.user_id
+        ).first()
         if not report:
             raise ReportDoesNotExistException()
 
@@ -654,7 +660,7 @@ class ReportService:
                 report.category = new_category
                 updated_fields.append("category")
 
-                # DO 47 s.2024 §4.1: the SLA clock stays anchored to report
+                # The SLA clock stays anchored to report
                 # creation (when the defect was noted) and runs for the
                 # corrected category's response time. A shorter window may
                 # land in the past — flagged Overdue retroactively on purpose:

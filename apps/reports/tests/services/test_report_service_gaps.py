@@ -125,7 +125,9 @@ class TestUnassignedReportProcessing:
         assert report.assigned_to is None
         assert offline_officer.assigned_at is None
 
-    def test_coming_online_assigns_the_waiting_backlog(self, report_officer_role):
+    def test_coming_online_assigns_the_waiting_backlog(
+        self, report_officer_role, django_capture_on_commit_callbacks
+    ):
         officer = UserFactory(
             role=report_officer_role, is_staff=True, is_available=False
         )
@@ -133,7 +135,8 @@ class TestUnassignedReportProcessing:
             status=HazardReports.Status.NEW, assigned_to=None
         )
 
-        result = UserService.set_report_availability(user=officer, is_available=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            result = UserService.set_report_availability(user=officer, is_available=True)
 
         assert result.is_success
         pending.refresh_from_db()
