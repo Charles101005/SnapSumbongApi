@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from apps.reports.constants import severity_from_response_time
 from apps.reports.models import HazardReports
 from apps.reports.services import ReportService
 from apps.reports.serializers.request.report_serializer import GetReportListRequestSerializer
@@ -34,6 +35,8 @@ class TestDueAtComputation:
         assert result.is_success
         assert report.due_at is not None
         assert before_create + timedelta(days=10) <= report.due_at <= after_create + timedelta(days=10)
+        # Severity is auto-assigned from the same response-time SLA.
+        assert report.severity == "P3"
 
     def test_due_at_matches_category_response_time(self, citizen_role):
         citizen = UserFactory(role=citizen_role)
@@ -55,6 +58,32 @@ class TestDueAtComputation:
         # so allow a small tolerance instead of exact equality.
         delta = report.due_at - (report.created_at + timedelta(days=3))
         assert abs(delta.total_seconds()) < 5
+        assert report.severity == "P1"
+
+
+class TestSeverityFromResponseTime:
+    @pytest.mark.parametrize(
+        "days, expected",
+        [
+            (1, "P1"),
+            (3, "P1"),
+            (4, "P2"),
+            (7, "P2"),
+            (8, "P3"),
+            (10, "P3"),
+            (14, "P3"),
+            (15, "P4"),
+            (29, "P4"),
+            (30, "P5"),
+            (45, "P5"),
+        ],
+    )
+    def test_response_time_is_bucketed_into_a_severity(self, days, expected):
+        assert severity_from_response_time(days) == expected
+
+    @pytest.mark.parametrize("days", [None, "", "not-a-number"])
+    def test_unusable_response_time_has_no_severity(self, days):
+        assert severity_from_response_time(days) is None
 
 
 @pytest.mark.django_db

@@ -83,6 +83,97 @@ class TestCategoryChange:
         assert report.due_at == report.created_at + timedelta(days=30)
         assert report.is_overdue is False
 
+    def test_auto_derived_severity_follows_category_change(
+        self, api_client, report_officer_role
+    ):
+        # 30-day category -> P5, still untouched since submission.
+        officer, report = self._officer_and_report(
+            report_officer_role, response_time_days=30, severity="P5"
+        )
+        corrected = HazardCategoryFactory(response_time_days=3)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.patch(
+            f"/reports/{report.report_number}/",
+            {"category_id": corrected.hazard_id, "remarks": "Actually a pothole."},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        report.refresh_from_db()
+        assert report.severity == "P1"
+        log = AuditLogs.objects.get(action=AuditLogs.ActionType.SEVERITY_CHANGE)
+        assert log.payload["severity_change"] == {"from": "P5", "to": "P1"}
+
+    def test_manual_severity_is_preserved_on_category_change(
+        self, api_client, report_officer_role
+    ):
+        # 30-day category would derive P5, but the officer chose P2.
+        officer, report = self._officer_and_report(
+            report_officer_role, response_time_days=30, severity="P2"
+        )
+        corrected = HazardCategoryFactory(response_time_days=3)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.patch(
+            f"/reports/{report.report_number}/",
+            {"category_id": corrected.hazard_id, "remarks": "Actually a pothole."},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        report.refresh_from_db()
+        assert report.severity == "P2"
+        assert not AuditLogs.objects.filter(
+            action=AuditLogs.ActionType.SEVERITY_CHANGE
+        ).exists()
+
+    def test_legacy_report_without_severity_gets_derived_on_category_change(
+        self, api_client, report_officer_role
+    ):
+        officer, report = self._officer_and_report(
+            report_officer_role, response_time_days=30, severity=None
+        )
+        corrected = HazardCategoryFactory(response_time_days=3)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.patch(
+            f"/reports/{report.report_number}/",
+            {"category_id": corrected.hazard_id, "remarks": "Actually a pothole."},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        report.refresh_from_db()
+        assert report.severity == "P1"
+        log = AuditLogs.objects.get(action=AuditLogs.ActionType.SEVERITY_CHANGE)
+        assert log.payload["severity_change"] == {"from": None, "to": "P1"}
+
+    def test_explicit_severity_wins_over_category_derivation(
+        self, api_client, report_officer_role
+    ):
+        officer, report = self._officer_and_report(
+            report_officer_role, response_time_days=30, severity="P5"
+        )
+        corrected = HazardCategoryFactory(response_time_days=3)
+
+        api_client.force_authenticate(user=officer)
+        response = api_client.patch(
+            f"/reports/{report.report_number}/",
+            {
+                "category_id": corrected.hazard_id,
+                "severity": "P4",
+                "remarks": "Pothole, but low traffic impact.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200
+        report.refresh_from_db()
+        assert report.severity == "P4"
+        log = AuditLogs.objects.get(action=AuditLogs.ActionType.SEVERITY_CHANGE)
+        assert log.payload["severity_change"] == {"from": "P5", "to": "P4"}
+
     @pytest.mark.parametrize(
         "status",
         [

@@ -24,6 +24,7 @@ from apps.reports.constants import (
     AI_FLAG_DECISIONS,
     REPORT_ACTIVITY_SELECTABLE_VALUES,
     ReportActivity,
+    severity_from_response_time,
 )
 from apps.reports.exceptions.report_exception import (
     InvalidImageCountException,
@@ -364,6 +365,9 @@ class ReportService:
 
         now = timezone.now()
         due_at = now + timedelta(days=category.response_time_days)
+        # Severity is auto-assigned at submission from the category's DO 47
+        # response time. Staff can still override it during handling.
+        severity = severity_from_response_time(category.response_time_days)
 
         report: HazardReports = HazardReports.objects.create(
             reported_by_id=reported_by_id,
@@ -374,6 +378,7 @@ class ReportService:
             address=address,
             description=description,
             status=initial_status,
+            severity=severity,
             is_anonymous=is_anonymous,
             due_at=due_at,
             is_ai_flagged=screening["is_flagged"],
@@ -667,6 +672,11 @@ class ReportService:
         ) or (resolution_images and not new_status_str):
             return DomainResult.error(InvalidReportUpdateError)
 
+        # Set when a category correction changes the SLA-derived severity. A
+        # manual override is left alone; an explicit severity in the same
+        # update always wins in the severity block below.
+        derived_severity_from_category: str|None = None
+
         # Validated against the status as the request found it (before any
         # transition below applies): the category is only editable while the
         # report sits in In Progress — the handling stage where a misclassified
@@ -685,9 +695,22 @@ class ReportService:
 
                 old_category_name = report.category.hazard_name
                 old_due_at = report.due_at
+                old_derived_severity = severity_from_response_time(
+                    report.category.response_time_days
+                )
+                new_derived_severity = severity_from_response_time(
+                    new_category.response_time_days
+                )
 
                 report.category = new_category
                 updated_fields.append("category")
+
+                # Severity is normally auto-assigned from the category SLA at
+                # submission. If it still matches the old category's derived
+                # verdict (or was never set on a legacy report), follow the
+                # corrected category; a deliberate manual override stays put.
+                if report.severity is None or report.severity == old_derived_severity:
+                    derived_severity_from_category = new_derived_severity
 
                 # The SLA clock stays anchored to report
                 # creation (when the defect was noted) and runs for the
@@ -897,6 +920,23 @@ class ReportService:
             old_severity = report.severity
             report.severity = new_severity_str
             updated_fields.append("severity")
+
+            AuditLogService.log_report_severity_change(
+                actor=user,
+                old_severity=old_severity,
+                new_severity=report.severity,
+                report=report
+            )
+        elif (
+            derived_severity_from_category
+            and report.severity != derived_severity_from_category
+        ):
+            # Category correction without an explicit severity: keep the
+            # verdict in step with the corrected category's SLA.
+            old_severity = report.severity
+            report.severity = derived_severity_from_category
+            if "severity" not in updated_fields:
+                updated_fields.append("severity")
 
             AuditLogService.log_report_severity_change(
                 actor=user,

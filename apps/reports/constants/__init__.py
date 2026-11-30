@@ -10,3 +10,4 @@ from .ai_flag_constant import (
     AI_FLAG_DECISIONS,
 )
 from .hazard_category_constant import AllHazardCategory
+from .severity_constant import severity_from_response_time
